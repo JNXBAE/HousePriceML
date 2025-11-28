@@ -6,7 +6,89 @@ Handles loading and initial processing of housing datasets
 import pandas as pd
 import numpy as np
 from sklearn.datasets import fetch_california_housing
-from typing import Tuple, Optional
+from typing import Tuple, Optional, List, Dict, Any
+import io
+
+
+class SchemaDetector:
+    """Automatically detects dataset schema and suggests target columns"""
+    
+    def __init__(self):
+        self.price_keywords = ['price', 'cost', 'value', 'amount', 'sale', 'sold']
+        self.numeric_threshold = 0.7
+        
+    def detect_schema(self, df: pd.DataFrame) -> Dict[str, Any]:
+        """
+        Analyze dataset and detect schema
+        
+        Returns:
+            Dictionary with schema information
+        """
+        schema = {
+            'columns': list(df.columns),
+            'n_rows': len(df),
+            'n_columns': len(df.columns),
+            'column_types': {},
+            'numeric_columns': [],
+            'categorical_columns': [],
+            'datetime_columns': [],
+            'suggested_target': None,
+            'missing_values': {},
+            'sample_values': {}
+        }
+        
+        for col in df.columns:
+            dtype = str(df[col].dtype)
+            schema['column_types'][col] = dtype
+            
+            if pd.api.types.is_numeric_dtype(df[col]):
+                schema['numeric_columns'].append(col)
+            elif pd.api.types.is_datetime64_any_dtype(df[col]):
+                schema['datetime_columns'].append(col)
+            else:
+                schema['categorical_columns'].append(col)
+            
+            missing_count = df[col].isnull().sum()
+            if missing_count > 0:
+                schema['missing_values'][col] = {
+                    'count': int(missing_count),
+                    'percentage': round(missing_count / len(df) * 100, 2)
+                }
+            
+            non_null = df[col].dropna()
+            if len(non_null) > 0:
+                schema['sample_values'][col] = list(non_null.head(3).values)
+        
+        schema['suggested_target'] = self._suggest_target_column(df, schema)
+        
+        return schema
+    
+    def _suggest_target_column(self, df: pd.DataFrame, schema: Dict) -> Optional[str]:
+        """Suggest the most likely target column"""
+        candidates = []
+        
+        for col in schema['numeric_columns']:
+            col_lower = col.lower()
+            score = 0
+            
+            for keyword in self.price_keywords:
+                if keyword in col_lower:
+                    score += 10
+            
+            if df[col].nunique() > 10:
+                score += 5
+            
+            if df[col].min() >= 0:
+                score += 2
+            
+            candidates.append((col, score))
+        
+        if candidates:
+            candidates.sort(key=lambda x: x[1], reverse=True)
+            if candidates[0][1] > 0:
+                return candidates[0][0]
+        
+        return None
 
 
 class HousingDataLoader:
@@ -17,6 +99,8 @@ class HousingDataLoader:
         self.target = None
         self.feature_names = None
         self.target_name = "MedHouseVal"
+        self.schema_detector = SchemaDetector()
+        self.detected_schema = None
         
     def load_california_housing(self) -> Tuple[pd.DataFrame, pd.Series]:
         """
@@ -30,6 +114,50 @@ class HousingDataLoader:
         self.target = pd.Series(housing.target, name=self.target_name)
         
         return self.data, self.target
+    
+    def load_from_uploaded_file(
+        self, 
+        uploaded_file, 
+        target_column: Optional[str] = None
+    ) -> Tuple[pd.DataFrame, pd.Series, Dict[str, Any]]:
+        """
+        Load dataset from an uploaded file (Streamlit file uploader)
+        
+        Args:
+            uploaded_file: Streamlit UploadedFile object
+            target_column: Optional target column name
+            
+        Returns:
+            Tuple of (features DataFrame, target Series, schema dict)
+        """
+        filename = uploaded_file.name.lower()
+        
+        if filename.endswith('.csv'):
+            df = pd.read_csv(uploaded_file)
+        elif filename.endswith(('.xls', '.xlsx')):
+            df = pd.read_excel(uploaded_file)
+        elif filename.endswith('.json'):
+            df = pd.read_json(uploaded_file)
+        else:
+            raise ValueError(f"Unsupported file format: {filename}")
+        
+        self.detected_schema = self.schema_detector.detect_schema(df)
+        
+        if target_column is None:
+            target_column = self.detected_schema['suggested_target']
+        
+        if target_column is None:
+            raise ValueError("Could not auto-detect target column. Please specify one.")
+        
+        if target_column not in df.columns:
+            raise ValueError(f"Target column '{target_column}' not found in dataset")
+        
+        self.target = df[target_column]
+        self.data = df.drop(columns=[target_column])
+        self.feature_names = list(self.data.columns)
+        self.target_name = target_column
+        
+        return self.data, self.target, self.detected_schema
     
     def load_custom_dataset(self, filepath: str, target_column: str) -> Tuple[pd.DataFrame, pd.Series]:
         """
@@ -53,6 +181,28 @@ class HousingDataLoader:
         self.target_name = target_column
         
         return self.data, self.target
+    
+    def detect_schema_from_file(self, uploaded_file) -> Dict[str, Any]:
+        """
+        Detect schema from uploaded file without loading into memory
+        
+        Returns:
+            Schema dictionary with column info and suggested target
+        """
+        filename = uploaded_file.name.lower()
+        
+        if filename.endswith('.csv'):
+            df = pd.read_csv(uploaded_file)
+        elif filename.endswith(('.xls', '.xlsx')):
+            df = pd.read_excel(uploaded_file)
+        elif filename.endswith('.json'):
+            df = pd.read_json(uploaded_file)
+        else:
+            raise ValueError(f"Unsupported file format: {filename}")
+        
+        uploaded_file.seek(0)
+        
+        return self.schema_detector.detect_schema(df)
     
     def create_synthetic_housing_data(self, n_samples: int = 5000, random_state: int = 42) -> Tuple[pd.DataFrame, pd.Series]:
         """

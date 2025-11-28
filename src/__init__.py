@@ -9,6 +9,8 @@ from .models import ModelFactory
 from .tuning import HyperparameterTuner
 from .evaluation import ModelEvaluator
 from .visualization import Visualizer
+from .ensemble import EnsembleMethods, CrossValidator
+from .model_export import ModelExporter, PredictionService, PermutationImportance
 
 __all__ = [
     'HousingDataLoader',
@@ -16,5 +18,10 @@ __all__ = [
     'ModelFactory',
     'HyperparameterTuner',
     'ModelEvaluator',
-    'Visualizer'
+    'Visualizer',
+    'EnsembleMethods',
+    'CrossValidator',
+    'ModelExporter',
+    'PredictionService',
+    'PermutationImportance'
 ]
